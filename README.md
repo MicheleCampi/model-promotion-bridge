@@ -129,7 +129,9 @@ make test       # unit tests + envtest: a real kube-apiserver and etcd
   requests and 0 failures across all of it. Finding F1 of that run: while the
   tampered revision could not start, every status still said `Ready`; fixed
   in v0.3.0 with operator 0.24.0 (`Ready=False RollingOut`, VllmService
-  `Updating`), and the e2e now requires it.
+  `Updating`), and the e2e now requires it
+  ([evidence](docs/evidence/e2e-kind-f1-2026-12-07.md): 7 of 7 hold, 313
+  requests, 0 failed).
 - CI also runs golangci-lint, govulncheck, a check that the CRD and RBAC match
   the Go markers, gitleaks on the full history and actionlint.
 
