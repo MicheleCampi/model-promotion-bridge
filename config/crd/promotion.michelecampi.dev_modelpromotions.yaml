@@ -1,0 +1,246 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: modelpromotions.promotion.michelecampi.dev
+spec:
+  group: promotion.michelecampi.dev
+  names:
+    categories:
+    - inference
+    kind: ModelPromotion
+    listKind: ModelPromotionList
+    plural: modelpromotions
+    shortNames:
+    - mp
+    singular: modelpromotion
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.model
+      name: Model
+      type: string
+    - jsonPath: .spec.alias
+      name: Alias
+      type: string
+    - jsonPath: .status.version
+      name: Version
+      type: string
+    - jsonPath: .status.revision
+      name: Revision
+      priority: 1
+      type: string
+    - jsonPath: .status.targetPhase
+      name: Target
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ModelPromotion keeps an operator resource on the revision a model registry
+          promoted under an alias.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ModelPromotionSpec declares which registry alias a served
+              model follows.
+            properties:
+              alias:
+                default: production
+                description: Alias to follow.
+                minLength: 1
+                type: string
+              interval:
+                default: 5m
+                description: Interval between two reads of the registry.
+                type: string
+              model:
+                description: Model is the registered model name.
+                minLength: 1
+                type: string
+              registry:
+                description: RegistrySpec says where the model registry is and how
+                  to authenticate.
+                properties:
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef names a Secret in the same namespace holding either
+                      a "token" key (sent as a bearer token) or "username" and "password"
+                      (sent as basic auth), the same credentials MLflow's own client reads
+                      from MLFLOW_TRACKING_TOKEN or MLFLOW_TRACKING_USERNAME/PASSWORD.
+                    properties:
+                      name:
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  url:
+                    description: URL of the MLflow tracking server, e.g. http://mlflow.mlflow:5000.
+                    pattern: ^https?://
+                    type: string
+                required:
+                - url
+                type: object
+              revisionTag:
+                default: hf_revision
+                description: |-
+                  RevisionTag is the tag on the model version that holds the revision to
+                  pin (a Hugging Face commit). A promoted version without it is refused.
+                type: string
+              suspend:
+                description: Suspend stops reading the registry and leaves the target
+                  as it is.
+                type: boolean
+              target:
+                description: |-
+                  TargetSpec is the operator resource this promotion keeps on the promoted
+                  revision. It is created in the namespace of the ModelPromotion and owned by
+                  it.
+                properties:
+                  kind:
+                    description: Kind of the vllm-coldstart-operator resource to manage.
+                    enum:
+                    - FleetService
+                    - VllmService
+                    type: string
+                  name:
+                    description: Name of the resource to manage.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  spec:
+                    description: |-
+                      Spec of the target without model and revision, which come from the
+                      registry: spec.model must be absent, and extraArgs must not carry
+                      --revision or --tokenizer-revision. The API server validates the rest
+                      against the operator's own CRD when the target is applied.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                required:
+                - kind
+                - name
+                - spec
+                type: object
+            required:
+            - model
+            - registry
+            - target
+            type: object
+            x-kubernetes-validations:
+            - message: 'alias latest is reserved: MLflow resolves it to the newest
+                registered version, not to a promotion'
+              rule: self.alias.lowerAscii() != 'latest'
+          status:
+            description: ModelPromotionStatus records what the registry promoted and
+              what was applied.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastResolveTime:
+                description: LastResolveTime is when the registry last answered.
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              revision:
+                description: Revision is the revision pinned on the target.
+                type: string
+              targetPhase:
+                description: TargetPhase mirrors status.phase of the target, as the
+                  operator reports it.
+                type: string
+              version:
+                description: Version is the registry version the alias pointed at
+                  when last applied.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

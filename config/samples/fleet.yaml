@@ -1,0 +1,32 @@
+# The FleetService of gke-llm-inference-platform teams/demo/qwen-7b-fleet.yaml,
+# kept on whatever qwen2.5-7b-instruct@production points at in MLflow.
+apiVersion: promotion.michelecampi.dev/v1alpha1
+kind: ModelPromotion
+metadata:
+  name: qwen-7b
+  namespace: team-demo
+spec:
+  registry:
+    url: http://mlflow.mlflow:5000
+  model: qwen2.5-7b-instruct
+  alias: production
+  interval: 5m
+  target:
+    kind: FleetService
+    name: qwen-7b-fleet
+    spec:
+      replicas: 1
+      budget:
+        eurPerMonth: 500
+      objective:
+        ttftSeconds: 1.0
+        percentile: 95
+      nodePool:
+        provisionOnEmpty: true
+        selector:
+          cloud.google.com/gke-nodepool: gpu-pool
+      template:
+        cpu: "3"
+        memory: 11Gi
+        gpu: 1
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
