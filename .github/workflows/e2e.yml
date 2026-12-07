@@ -86,9 +86,17 @@ jobs:
           kubectl -n serving describe pods || true
           kubectl -n serving get mp,vllmservice -o yaml || true
           kubectl -n vllm-operator-system logs -l app.kubernetes.io/name=vllm-coldstart-operator --tail=100 || true
+          kubectl -n mlflow describe pods || true
+          kubectl -n mlflow logs deploy/mlflow --tail=60 || true
+          kubectl -n mlflow logs deploy/mlflow --previous --tail=60 || true
+          kubectl -n model-promotion-bridge-system logs deploy/model-promotion-bridge-controller-manager --tail=100 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: e2e-results
-          path: hack/e2e/results/
+          # Not the weights (2 GB): the bucket is rebuilt from the Hub each run.
+          path: |
+            hack/e2e/results/
+            !hack/e2e/results/*/model/
+            !hack/e2e/results/*.tgz
           retention-days: 30

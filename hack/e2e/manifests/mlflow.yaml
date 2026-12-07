@@ -40,6 +40,8 @@ spec:
             - --port=5000
             - --backend-store-uri=sqlite:////data/mlflow.db
             - --default-artifact-root=/data/artifacts
+            # One worker: the default spawns several, each holding the app.
+            - --workers=1
             - --allowed-hosts=mlflow.mlflow:5000,mlflow.mlflow.svc:5000,mlflow.mlflow.svc.cluster.local:5000,localhost:5000
           ports:
             - containerPort: 5000
@@ -49,8 +51,8 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /data}
           resources:
-            requests: {cpu: 100m, memory: 512Mi}
-            limits: {memory: 1Gi}
+            requests: {cpu: 100m, memory: 1Gi}
+            limits: {memory: 2Gi}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: mlflow}
