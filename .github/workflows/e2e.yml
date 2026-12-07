@@ -1,0 +1,94 @@
+name: e2e
+
+# End-to-end on kind (hack/e2e/run.sh, docs/evidence/e2e-kind.md): a real
+# MLflow, the signed vllm-coldstart-operator chart, this controller built from
+# the commit, and vLLM on CPU serving signed weights from an S3 server on the
+# runner. Seven hypotheses written before the first run; the job fails if
+# one is refuted. Cost 0 (a GitHub-hosted runner).
+
+on:
+  pull_request:
+    paths:
+      - api/**
+      - cmd/**
+      - internal/**
+      - config/**
+      - hack/e2e/**
+      - Dockerfile
+      - go.mod
+      - go.sum
+      - .github/workflows/e2e.yml
+  push:
+    tags: ['v*']
+  schedule:
+    # Monthly: the Hub, the operator chart and the images it pulls can move
+    # under a pinned run; an e2e that is not run is not a test.
+    - cron: '41 5 9 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The staged weights are signed keyless (Sigstore) with this workflow's
+  # OIDC identity, as the eks models-stage workflow signs the real bucket.
+  id-token: write
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  # Same pin as eks models-stage.yml and dr-rebuild.yml.
+  OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
+  # inference-platform-ci: the shared, SHA-256 verified tool pins (helm).
+  PLATFORM_CI_TAG: v0.6.0
+  PLATFORM_CI_COMMIT: ca4df9269dcdf2e7b05902769da6520f47937149
+
+jobs:
+  e2e:
+    name: registry to served model on kind
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install pinned tools (kind and helm by SHA-256)
+        run: |
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+          P=/tmp/platform-ci
+          git init -q "$P"
+          git -C "$P" fetch -q --depth 1 https://github.com/MicheleCampi/inference-platform-ci.git "refs/tags/$PLATFORM_CI_TAG:refs/tags/$PLATFORM_CI_TAG"
+          got=$(git -C "$P" rev-parse --verify -q "refs/tags/$PLATFORM_CI_TAG^{commit}")
+          [ "$got" = "$PLATFORM_CI_COMMIT" ] || { echo "::error::inference-platform-ci $PLATFORM_CI_TAG resolves to $got, not $PLATFORM_CI_COMMIT"; exit 1; }
+          git -C "$P" checkout -q "$PLATFORM_CI_COMMIT"
+          bash "$P/install.sh" "$PWD/.ci-bin" "$P/tools.lock" helm
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r hack/e2e/requirements.txt
+      - name: Build the controller image from this commit
+        run: docker build -t model-promotion-bridge:e2e .
+      - name: Run the scenarios
+        env:
+          SPY: /tmp/w/bin/python
+        run: bash hack/e2e/run.sh all
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n serving describe pods || true
+          kubectl -n serving get mp,vllmservice -o yaml || true
+          kubectl -n vllm-operator-system logs -l app.kubernetes.io/name=vllm-coldstart-operator --tail=100 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-results
+          path: hack/e2e/results/
+          retention-days: 30

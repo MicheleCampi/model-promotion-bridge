@@ -267,3 +267,88 @@ func TestSuspendLeavesTheTargetAlone(t *testing.T) {
 		t.Fatal("a suspended promotion created its target")
 	}
 }
+
+const stagedPrefix = "s3://models/qwen--qwen2.5-0.5b-instruct/"
+
+func s3Promoted(version, rev, source string) mlflow.Promoted {
+	return mlflow.Promoted{Version: version, Revision: rev, Source: source}
+}
+
+func signedSpec() map[string]any {
+	return map[string]any{
+		"cpu": "1", "memory": "6Gi",
+		"modelSignature": map[string]any{"identity": "https://github.com/example/repo/.github/workflows/stage.yml@refs/heads/main"},
+	}
+}
+
+// Staged weights: the s3:// location is the pin, so it becomes spec.model as
+// it is and no --revision is added; the operator verifies the signature.
+func TestAStagedRevisionIsServedFromItsLocation(t *testing.T) {
+	ns := namespace(t)
+	registry.set(s3Promoted("1", rev1, stagedPrefix+rev1+"/"), nil)
+	if err := k8s.Create(context.Background(), newPromotion(ns, "VllmService", signedSpec())); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "VllmService on the staged location", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		if err != nil {
+			return false
+		}
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return m == stagedPrefix+rev1 && revisionOf(u, "spec") == ""
+	})
+	registry.set(s3Promoted("2", rev2, stagedPrefix+rev2), nil)
+	eventually(t, "re-pinned to the second location", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return err == nil && m == stagedPrefix+rev2
+	})
+	registry.set(promoted("1", rev1), nil)
+}
+
+// A version whose location and revision tag disagree is not served, and the
+// target keeps what it had: the registry, not the ModelPromotion, is wrong.
+func TestALocationThatDisagreesWithItsRevisionIsRefused(t *testing.T) {
+	ns := namespace(t)
+	registry.set(s3Promoted("1", rev1, stagedPrefix+rev1), nil)
+	if err := k8s.Create(context.Background(), newPromotion(ns, "VllmService", signedSpec())); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "pinned to rev1", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return err == nil && m == stagedPrefix+rev1
+	})
+	registry.set(s3Promoted("2", rev2, stagedPrefix+rev1), nil)
+	eventually(t, "Ready=False InvalidPromotion", func() bool {
+		c := condition(ns, promotionv1alpha1.ConditionReady)
+		return c != nil && c.Reason == "InvalidPromotion" && strings.Contains(c.Message, rev2)
+	})
+	u, err := getTarget(ns, "VllmService")
+	if m, _, _ := unstructured.NestedString(u.Object, "spec", "model"); err != nil || m != stagedPrefix+rev1 {
+		t.Fatalf("target changed on an invalid promotion: %v %q", err, m)
+	}
+	registry.set(promoted("1", rev1), nil)
+}
+
+// No signature, no deployment: staged weights need a target that verifies them.
+func TestAStagedRevisionNeedsASignature(t *testing.T) {
+	for i, c := range []struct {
+		kind string
+		spec map[string]any
+	}{{"VllmService", map[string]any{"cpu": "1"}}, {"FleetService", fleetSpec()}} {
+		ns := namespace(t)
+		registry.set(s3Promoted("1", rev1, stagedPrefix+rev1), nil)
+		if err := k8s.Create(context.Background(), newPromotion(ns, c.kind, c.spec)); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, fmt.Sprintf("case %d: InvalidTarget naming modelSignature", i), func() bool {
+			c := condition(ns, promotionv1alpha1.ConditionReady)
+			return c != nil && c.Reason == "InvalidTarget" && strings.Contains(c.Message, "modelSignature")
+		})
+		if _, err := getTarget(ns, c.kind); err == nil {
+			t.Fatalf("case %d: an unsigned staged target was created", i)
+		}
+	}
+	registry.set(promoted("1", rev1), nil)
+}
