@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Go modules, the Go toolchain, base images (tag and digest) and actions (pinned by SHA) get update PRs; CI is the gate.",
+  "extends": [
+    "config:best-practices",
+    ":timezone(Europe/Rome)",
+    "schedule:weekly"
+  ],
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "Kubernetes libraries move together",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/controller-runtime"],
+      "groupName": "kubernetes libraries"
+    }
+  ]
+}

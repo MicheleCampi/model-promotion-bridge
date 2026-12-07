@@ -1,0 +1,9 @@
+# kubectl apply -k config/default
+# Needs the CRDs of vllm-coldstart-operator (>= v0.23.0) in the cluster: the
+# controller watches the FleetServices and VllmServices it owns.
+namespace: model-promotion-bridge-system
+namePrefix: model-promotion-bridge-
+resources:
+- ../crd
+- ../rbac
+- ../manager

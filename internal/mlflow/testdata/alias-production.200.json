@@ -1,0 +1,31 @@
+{
+  "model_version": {
+    "name": "qwen2.5-7b-instruct",
+    "version": "1",
+    "creation_timestamp": 1796654920465,
+    "last_updated_timestamp": 1796654920465,
+    "current_stage": "None",
+    "description": "",
+    "source": "hf://Qwen/Qwen2.5-7B-Instruct",
+    "run_id": "",
+    "status": "READY",
+    "tags": [
+      {
+        "key": "hf_revision",
+        "value": "a09a35458c702b33eeacc393d103063234e8bc28"
+      },
+      {
+        "key": "engine",
+        "value": "vllm"
+      },
+      {
+        "key": "note",
+        "value": "revision served in the 3xA10 fleet session of 2026-07-04"
+      }
+    ],
+    "run_link": "",
+    "aliases": [
+      "production"
+    ]
+  }
+}
