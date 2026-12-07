@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -31,10 +32,19 @@ var pinFlags = []string{"--revision", "--tokenizer-revision"}
 // errInvalidTarget marks a spec that no registry answer can fix.
 var errInvalidTarget = errors.New("invalid target")
 
+// errInvalidPromotion marks a registry version that must not be served as it
+// is: an edit in the registry fixes it, not an edit of the ModelPromotion.
+var errInvalidPromotion = errors.New("invalid promotion")
+
+// signatureField is the operator's field (v0.23.0, ADR-0033) that makes a pod
+// verify the weights' OpenSSF Model Signing signature before vLLM starts.
+const signatureField = "modelSignature"
+
 // buildTarget renders the operator resource that serves exactly the promoted
-// revision. The operator has no field for a revision, so the pin travels as a
-// vLLM argument, in spec.extraArgs (VllmService) or spec.template.extraArgs
-// (FleetService).
+// revision. For a Hugging Face source the operator has no field for a
+// revision, so the pin travels as a vLLM argument, in spec.extraArgs
+// (VllmService) or spec.template.extraArgs (FleetService). For an s3:// source
+// the location itself is the pin, and the target must verify the signature.
 func buildTarget(mp *promotionv1alpha1.ModelPromotion, p mlflow.Promoted) (*unstructured.Unstructured, error) {
 	spec := map[string]any{}
 	if len(mp.Spec.Target.Spec.Raw) > 0 {
@@ -74,8 +84,24 @@ func buildTarget(mp *promotionv1alpha1.ModelPromotion, p mlflow.Promoted) (*unst
 			}
 		}
 	}
-	pod["extraArgs"] = append(args, "--revision", p.Revision)
-	spec["model"] = p.HFRepo()
+	switch {
+	case strings.HasPrefix(p.Source, "s3://"):
+		// Staged weights: the location names one revision (the staging
+		// layout is <bucket>/<model>/<commit>), the operator copies it and
+		// checks it against model.sig. The location is the pin, so no
+		// --revision; it must agree with the version's revision tag.
+		uri := strings.TrimRight(p.Source, "/")
+		if path.Base(uri) != p.Revision {
+			return nil, fmt.Errorf("%w: version %s has source %s, which does not end in its revision tag %s", errInvalidPromotion, p.Version, uri, p.Revision)
+		}
+		if _, ok := spec[signatureField]; !ok || mp.Spec.Target.Kind != "VllmService" {
+			return nil, fmt.Errorf("%w: an s3:// source is served only by a VllmService with spec.target.spec.%s: weights from a bucket run only if their signature verifies", errInvalidTarget, signatureField)
+		}
+		spec["model"] = uri
+	default:
+		pod["extraArgs"] = append(args, "--revision", p.Revision)
+		spec["model"] = p.HFRepo()
+	}
 
 	u := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
 	u.SetGroupVersionKind(OperatorGroupVersion.WithKind(mp.Spec.Target.Kind))

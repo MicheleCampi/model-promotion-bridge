@@ -1,2 +1,4 @@
 /bin/
 /cover.out
+hack/e2e/results/
+.ci-bin/

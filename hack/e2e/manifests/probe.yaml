@@ -1,0 +1,42 @@
+# The user's side during every scenario: one 8-token completion per second
+# through the Service the operator creates, one JSON line per request:
+#   {"t":"<UTC>","code":<HTTP code, 0 if no answer>,"s":<seconds>,"tries":<1|2>,"first":<code of try 1>}
+# Same retry rule as the eks game day probe (tests/gameday/probe.yaml): once,
+# and only when the first try never connected (curl exit 7, or 28 with no
+# connection made), so a retry cannot run a completion twice; "first" keeps
+# what the server side did. The client label is the one the operator's
+# NetworkPolicy admits. $$( is the Kubernetes escape for a literal $(.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+  namespace: serving
+  labels:
+    app: probe
+    inference.michelecampi.dev/client: qwen
+spec:
+  restartPolicy: Never
+  containers:
+    - name: curl
+      image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+      command: ["sh", "-c"]
+      args:
+        - >-
+          req() { curl -s -o /dev/null --connect-timeout 2 -m 30 -w '%{http_code} %{time_total} %{time_connect}'
+          http://qwen:8000/v1/completions -H 'Content-Type: application/json'
+          -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","prompt":"The capital of Italy is","max_tokens":8}'; };
+          while true; do
+          t=$$(date -u +%Y-%m-%dT%H:%M:%SZ);
+          r=$$(req); e=$$?;
+          set -- $r;
+          f=$$((${1:-0} + 0)); c=$f; s=${2:-30}; n=1;
+          if [ $e -eq 7 ] || { [ $e -eq 28 ] && [ "${3:-0}" = "0.000000" ]; }; then
+          r=$$(req);
+          set -- $r;
+          c=$$((${1:-0} + 0)); s=$$(awk "BEGIN{print $s + ${2:-30}}"); n=2;
+          fi;
+          echo "{\"t\":\"$t\",\"code\":$c,\"s\":$s,\"tries\":$n,\"first\":$f}";
+          sleep 1;
+          done
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}

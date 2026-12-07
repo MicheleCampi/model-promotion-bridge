@@ -112,7 +112,11 @@ func (r *ModelPromotionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		fmt.Sprintf("%s@%s is version %s, revision %s", p.Name, p.Alias, p.Version, p.Revision))
 
 	target, err := buildTarget(&mp, p)
-	if err != nil {
+	switch {
+	case errors.Is(err, errInvalidPromotion):
+		set(promotionv1alpha1.ConditionReady, metav1.ConditionFalse, "InvalidPromotion", err.Error()+"; the target is left as it is")
+		return result, nil // the registry can fix it: read it again at the interval
+	case err != nil:
 		set(promotionv1alpha1.ConditionReady, metav1.ConditionFalse, "InvalidTarget", err.Error())
 		return ctrl.Result{}, nil // a spec error: retrying cannot fix it, an edit will
 	}

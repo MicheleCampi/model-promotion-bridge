@@ -54,8 +54,10 @@ type TargetSpec struct {
 
 	// Spec of the target without model and revision, which come from the
 	// registry: spec.model must be absent, and extraArgs must not carry
-	// --revision or --tokenizer-revision. The API server validates the rest
-	// against the operator's own CRD when the target is applied.
+	// --revision or --tokenizer-revision. A version with an s3:// source is
+	// served only by a VllmService whose spec has modelSignature, so the pod
+	// verifies the weights before vLLM starts. The API server validates the
+	// rest against the operator's own CRD when the target is applied.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +kubebuilder:validation:Schemaless
 	// +kubebuilder:validation:Type=object
@@ -79,6 +81,8 @@ type ModelPromotionSpec struct {
 
 	// RevisionTag is the tag on the model version that holds the revision to
 	// pin (a Hugging Face commit). A promoted version without it is refused.
+	// A version whose source is an s3:// location of staged weights must end
+	// in that revision (<bucket>/<model>/<revision>), or it is refused.
 	// +kubebuilder:default=hf_revision
 	// +optional
 	RevisionTag string `json:"revisionTag,omitempty"`

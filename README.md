@@ -54,6 +54,16 @@ revision, and the cluster serves exactly it.
 The controller watches the targets it owns, so a hand edit of the pin is
 reverted at once, not at the next poll.
 
+**Signed weights from a bucket.** A version whose source is an `s3://`
+location (weights staged at `<bucket>/<model>/<revision>`, as the
+[eks models bucket](https://github.com/MicheleCampi/eks-llm-inference-platform)
+is) is served from that location, without `--revision`: the location is the
+pin, and it must end in the version's revision tag or the promotion is refused
+(`Ready=False InvalidPromotion`, target untouched). It is served only by a
+`VllmService` with `modelSignature`, so the pod verifies the weights against
+their OpenSSF Model Signing signature before vLLM starts: no signature, no
+deployment.
+
 ## Decisions worth arguing about
 
 **An outage is never reported as "nothing promoted".** MLflow answers a missing
@@ -107,6 +117,18 @@ make test       # unit tests + envtest: a real kube-apiserver and etcd
   1.34 and 1.37. A target with a field the operator does not know is refused by
   the operator's own schema, and the reason reaches the ModelPromotion's status.
   Each test was checked to fail with the behaviour it guards removed.
+- **End to end on kind** ([evidence](docs/evidence/e2e-kind-2026-12-07.md),
+  workflow [`e2e`](.github/workflows/e2e.yml), on every pull request that
+  touches the code, on tags and monthly): a real MLflow 3.15.1, the signed
+  operator chart 0.23.0, this controller, vLLM v0.34.0 on CPU serving signed
+  weights. Seven hypotheses written before the first run, all hold: a
+  promotion rolls out, a tampered revision is stopped by its signature check
+  while the previous one keeps serving, the alias moved back rolls back, a
+  registry outage leaves the target alone, a hand edit is reverted in 3 s, a
+  version whose location and revision disagree is refused; a probe saw 314
+  requests and 0 failures across all of it. Finding F1: while the tampered
+  revision cannot start, every status still says `Ready` (fix needs an
+  operator rollout status; open).
 - CI also runs golangci-lint, govulncheck, a check that the CRD and RBAC match
   the Go markers, gitleaks on the full history and actionlint.
 
@@ -117,10 +139,10 @@ distroless, non-root, static image for amd64 and arm64, signs it with cosign
 keyless and attests its build provenance (SLSA Build L2). Verify:
 
 ```
-cosign verify ghcr.io/michelecampi/model-promotion-bridge:v0.1.0 \
+cosign verify ghcr.io/michelecampi/model-promotion-bridge:v0.2.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/MicheleCampi/model-promotion-bridge/.github/workflows/release.yml@refs/tags/v0.1.0
-gh attestation verify oci://ghcr.io/michelecampi/model-promotion-bridge:v0.1.0 --repo MicheleCampi/model-promotion-bridge
+  --certificate-identity https://github.com/MicheleCampi/model-promotion-bridge/.github/workflows/release.yml@refs/tags/v0.2.0
+gh attestation verify oci://ghcr.io/michelecampi/model-promotion-bridge:v0.2.0 --repo MicheleCampi/model-promotion-bridge
 ```
 
 ## Install
