@@ -42,9 +42,9 @@ SEAWEEDFS_IMAGE=chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7
 VLLM_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.34.0-x86_64@sha256:b14c3a46a4b08852b32528643e070d57f3731cccb0fa33ef86d4f3b3f8ac36c4
 # The operator chart its release workflow signed (as eks ci/versions.env):
 # DIGEST is the OCI manifest cosign signed, SHA256 the chart .tgz.
-VCSO_CHART_VERSION=0.23.0
-VCSO_CHART_DIGEST=sha256:2e68df8e21c3786f3acf4a213041a476b9a052350f1eab62253987725a896e56
-VCSO_CHART_SHA256=11ae1b85e8e5f8141a6ef505cbd8c73e93b0715b81989daf7353c0220748923e
+VCSO_CHART_VERSION=0.24.0
+VCSO_CHART_DIGEST=sha256:0658d3bd66e7c60cfcd4449b12153c3d2584d24a57f9240e0bca3ed7ed88241b
+VCSO_CHART_SHA256=928acc4f88d19f09c84a92013fe3f7ac03662eea2e1d4eb7802bbdc97cc91382
 CONTROLLER_IMAGE=${CONTROLLER_IMAGE:-model-promotion-bridge:e2e}
 MODEL=Qwen/Qwen2.5-0.5B-Instruct
 REGISTERED=qwen2.5-0.5b-instruct
