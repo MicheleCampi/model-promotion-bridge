@@ -247,6 +247,9 @@ scenarios() {
       echo "== $p $c" ; k -n "$NS" logs "$p" -c "$c" --tail=40 || true
     done
   done > "$OUT/tampered-init.log" 2>&1
+  # The cause, not only the effect: the init container must have refused the
+  # signature, not failed for another reason (copy, network).
+  grep -qiE "verif|signature|hash|digest" "$OUT/tampered-init.log" || { say "H3: no signature refusal in the init logs"; H[3]=refuted; }
   window H3 "$t0" "$(now)"; say "H3 control ${H[3]}"
 
   # H4
@@ -327,6 +330,12 @@ EOF
     echo "Runner: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1), $(nproc) vCPU, $(free -g | awk '/^Mem:/{print $2}') GiB."
   } | tee "$OUT/summary.md"
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/summary.md" "$OUT/snapshots.txt" >> "$GITHUB_STEP_SUMMARY"
+  # Also in the job log: artifacts are not always downloadable where the
+  # evidence is written.
+  for f in snapshots.txt tampered-init.log windows.json timeline.txt; do
+    echo "===== $f"; cat "$OUT/$f" 2>/dev/null || true
+  done
+  echo "===== events"; tail -60 "$OUT/events.txt" 2>/dev/null || true
   for h in 1 2 3 4 5 6 7; do [ "${H[$h]}" = holds ] || { say "FAIL: H$h refuted"; return 1; }; done
   say "all hypotheses hold"
 }
