@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -142,10 +143,54 @@ func (r *ModelPromotionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	mp.Status.Version = p.Version
 	mp.Status.Revision = p.Revision
-	mp.Status.TargetPhase = r.targetPhase(ctx, target)
-	set(promotionv1alpha1.ConditionReady, metav1.ConditionTrue, "Applied",
-		fmt.Sprintf("%s %s pinned to revision %s", mp.Spec.Target.Kind, mp.Spec.Target.Name, p.Revision))
+	st := r.targetState(ctx, target)
+	mp.Status.TargetPhase = st.phase
+	ready, reason, msg := servingCondition(st)
+	pinned := fmt.Sprintf("%s %s pinned to revision %s", mp.Spec.Target.Kind, mp.Spec.Target.Name, p.Revision)
+	if ready {
+		set(promotionv1alpha1.ConditionReady, metav1.ConditionTrue, reason, pinned+" and serving it")
+		return result, nil
+	}
+	set(promotionv1alpha1.ConditionReady, metav1.ConditionFalse, reason, pinned+"; "+msg)
+	// The target's status changes wake this reconciler (Owns), so the
+	// requeue is only a floor while the rollout is in progress.
+	if result.RequeueAfter > rolloutRequeue {
+		result.RequeueAfter = rolloutRequeue
+	}
 	return result, nil
+}
+
+// rolloutRequeue bounds the wait between reads while the target rolls out.
+const rolloutRequeue = 30 * time.Second
+
+// targetStatus is what the operator wrote on the target, read right after apply.
+type targetStatus struct {
+	found              bool
+	generation         int64
+	observedGeneration *int64 // nil on operators before 0.24.0, and on FleetService
+	phase, message     string
+}
+
+// servingCondition says whether the promoted spec serves, as the operator
+// reports it (ADR-0034 in vllm-coldstart-operator): phase Ready for the
+// generation just applied. Where the target has no observedGeneration (an
+// operator before 0.24.0, or a FleetService) the phase alone decides, which
+// can read Ready while a new spec cannot start.
+func servingCondition(st targetStatus) (bool, string, string) {
+	switch {
+	case !st.found:
+		return false, "RollingOut", "the target cannot be read yet"
+	case st.observedGeneration != nil && *st.observedGeneration < st.generation:
+		return false, "RollingOut", fmt.Sprintf("the operator has not yet reported generation %d (at %d)", st.generation, *st.observedGeneration)
+	case st.phase == "Ready":
+		return true, "Serving", ""
+	case strings.Contains(st.message, "ProgressDeadlineExceeded"):
+		return false, "RolloutStuck", fmt.Sprintf("target %s: %s", st.phase, st.message)
+	case st.phase == "":
+		return false, "RollingOut", "the operator has not reported a phase yet"
+	default:
+		return false, "RollingOut", fmt.Sprintf("target %s: %s", st.phase, st.message)
+	}
 }
 
 func (r *ModelPromotionReconciler) registry(url string, creds mlflow.Credentials) Registry {
@@ -169,15 +214,22 @@ func (r *ModelPromotionReconciler) credentials(ctx context.Context, mp *promotio
 	}, nil
 }
 
-// targetPhase reads status.phase the operator wrote on the target, if any.
-func (r *ModelPromotionReconciler) targetPhase(ctx context.Context, target *unstructured.Unstructured) string {
+// targetState reads the target from the API server, not the cache: right
+// after apply the cache can still hold the previous generation, and its
+// status would then describe the previous spec as if it were the new one.
+func (r *ModelPromotionReconciler) targetState(ctx context.Context, target *unstructured.Unstructured) targetStatus {
 	got := &unstructured.Unstructured{}
 	got.SetGroupVersionKind(target.GroupVersionKind())
-	if err := r.Get(ctx, client.ObjectKeyFromObject(target), got); err != nil {
-		return ""
+	if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(target), got); err != nil {
+		return targetStatus{}
 	}
-	phase, _, _ := unstructured.NestedString(got.Object, "status", "phase")
-	return phase
+	st := targetStatus{found: true, generation: got.GetGeneration()}
+	st.phase, _, _ = unstructured.NestedString(got.Object, "status", "phase")
+	st.message, _, _ = unstructured.NestedString(got.Object, "status", "message")
+	if og, ok, _ := unstructured.NestedInt64(got.Object, "status", "observedGeneration"); ok {
+		st.observedGeneration = &og
+	}
+	return st
 }
 
 // SetupWithManager watches ModelPromotions and the targets they own, so an

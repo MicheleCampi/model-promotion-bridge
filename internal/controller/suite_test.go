@@ -52,14 +52,14 @@ var (
 )
 
 // TestMain starts a real kube-apiserver and etcd (envtest) with this repo's
-// CRD and the CRDs of vllm-coldstart-operator v0.23.0, so every target the
+// CRD and the CRDs of vllm-coldstart-operator v0.24.0, so every target the
 // controller applies is validated by the operator's own schema.
 func TestMain(m *testing.M) {
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true), zap.WriteTo(os.Stderr)))
 	env := &envtest.Environment{
 		CRDDirectoryPaths: []string{
 			filepath.Join("..", "..", "config", "crd"),
-			filepath.Join("testdata", "operator-v0.23.0-crds.yaml"),
+			filepath.Join("testdata", "operator-v0.24.0-crds.yaml"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}
