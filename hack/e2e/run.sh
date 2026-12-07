@@ -13,7 +13,9 @@
 #                 the probe sees 0 failed requests while it runs
 #   H3 tampered   alias -> v3 (A's files with one changed after signing, A's
 #                 signature): the new pod stops before vLLM starts (a failed
-#                 init container), B keeps serving, 0 failed requests
+#                 init container), B keeps serving, 0 failed requests;
+#                 the ModelPromotion reads Ready=False (RollingOut or
+#                 RolloutStuck) and the VllmService Updating (F1, D-0212)
 #   H4 rollback   alias -> v1: the rollout ends on A, 0 failed requests
 #   H5 outage     MLflow scaled to 0: RegistryAvailable=False, the
 #                 VllmService untouched (same generation), 0 failed requests;
@@ -22,8 +24,8 @@
 #                 within 30 s, 0 failed requests
 #   H7 mismatch   alias -> v4 (location of B, revision tag A):
 #                 Ready=False InvalidPromotion, the VllmService untouched
-# Recorded, not a hypothesis: what the ModelPromotion and the VllmService
-# report while the tampered revision cannot start (H3).
+# H1, H2 and H4 also need Ready=True Serving once the rollout ends: Ready
+# means the promoted revision serves (operator 0.24.0, ADR-0034).
 #
 # Usage: run.sh all. Needs docker, kind, kubectl, helm, cosign, jq, curl, go;
 # SPY: a python with hack/e2e/requirements.txt; OMS_IMAGE (the OpenSSF Model
@@ -205,6 +207,9 @@ init_failed() {
     | select((.state.terminated.exitCode // 0) != 0 or (.lastState.terminated.exitCode // 0) != 0 or .state.waiting.reason == "CrashLoopBackOff")] | length > 0'
 }
 cond() { k -n "$NS" get mp qwen -o jsonpath="{.status.conditions[?(@.type==\"$1\")].$2}"; }
+phase_is() { [ "$(k -n "$NS" get vllmservice qwen -o jsonpath='{.status.phase}')" = "$1" ]; }
+serving() { cond_is Ready True Serving; }
+not_serving() { cond_is Ready False RollingOut || cond_is Ready False RolloutStuck; }
 cond_is() { [ "$(cond "$1" status)" = "$2" ] && { [ -z "${3:-}" ] || [ "$(cond "$1" reason)" = "$3" ]; }; }
 first200() { k -n "$NS" logs probe 2>/dev/null | grep -q '"code":200'; }
 snapshot() { # snapshot NAME: what the controller and the operator report now
@@ -222,7 +227,7 @@ scenarios() {
   H[1]=refuted
   if wait_for "H1 VllmService on A" 120 model_is "$URI_A" && wait_for "H1 a Ready pod on A" 900 served_only "$URI_A"; then
     k apply -f hack/e2e/manifests/probe.yaml
-    wait_for "H1 probe gets a 200" 180 first200 && H[1]=holds
+    wait_for "H1 probe gets a 200" 180 first200 && wait_for "H1 Ready=True Serving" 120 serving && H[1]=holds
   fi
   T1=$(( $(now) - t0 )); say "H1 ${H[1]}: alias set to first 200 in ${T1}s"; snapshot H1
 
@@ -230,7 +235,7 @@ scenarios() {
   V[2]=$(reg register "$REGISTERED" "$URI_B" "$REV_B" "revision B, signed")
   t0=$(now); reg alias "$REGISTERED" production "${V[2]}"
   H[2]=refuted
-  wait_for "H2 VllmService on B" 120 model_is "$URI_B" && wait_for "H2 rollout ends on B" 900 served_only "$URI_B" && H[2]=holds
+  wait_for "H2 VllmService on B" 120 model_is "$URI_B" && wait_for "H2 rollout ends on B" 900 served_only "$URI_B" && wait_for "H2 Ready=True Serving" 120 serving && H[2]=holds
   window H2 "$t0" "$(now)"; T2=$(( $(now) - t0 )); say "H2 control ${H[2]} in ${T2}s"; snapshot H2
 
   # H3
@@ -239,7 +244,7 @@ scenarios() {
   H[3]=refuted
   if wait_for "H3 VllmService on the tampered copy" 120 model_is "$URI_T" && wait_for "H3 init container of the tampered pod fails" 600 init_failed "$URI_T"; then
     sleep 60 # a minute with the failing pod in place, measured by the probe
-    [ "$(count "$URI_T" ready)" = 0 ] && [ "$(count "$URI_B" ready)" -ge 1 ] && H[3]=holds
+    [ "$(count "$URI_T" ready)" = 0 ] && [ "$(count "$URI_B" ready)" -ge 1 ] && not_serving && phase_is Updating && H[3]=holds
   fi
   snapshot "H3 (tampered revision promoted)"
   pods | jq -r --arg u "$URI_T" '.items[] | select((.spec | tostring) | contains($u)) | .metadata.name' | while read -r p; do
@@ -255,7 +260,7 @@ scenarios() {
   # H4
   t0=$(now); reg alias "$REGISTERED" production "${V[1]}"
   H[4]=refuted
-  wait_for "H4 VllmService back on A" 120 model_is "$URI_A" && wait_for "H4 rollout ends on A" 900 served_only "$URI_A" && H[4]=holds
+  wait_for "H4 VllmService back on A" 120 model_is "$URI_A" && wait_for "H4 rollout ends on A" 900 served_only "$URI_A" && wait_for "H4 Ready=True Serving" 120 serving && H[4]=holds
   window H4 "$t0" "$(now)"; T4=$(( $(now) - t0 )); say "H4 control ${H[4]} in ${T4}s"; snapshot H4
 
   # H5

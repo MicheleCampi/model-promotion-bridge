@@ -42,7 +42,7 @@ jobs:
 
   test:
     # envtest runs a real kube-apiserver and etcd with this repo's CRD and the
-    # CRDs of vllm-coldstart-operator v0.23.0, at both ends of the Kubernetes
+    # CRDs of vllm-coldstart-operator v0.24.0, at both ends of the Kubernetes
     # range the operator supports (chart kubeVersion >=1.34).
     name: envtest (Kubernetes ${{ matrix.k8s }})
     runs-on: ubuntu-24.04
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Operator CRDs are the ones of v0.23.0
-        run: echo "0c1dff56c363f7ac850953e2606d8b8dc27a0b8b5225d6b352577e869dad504a  internal/controller/testdata/operator-v0.23.0-crds.yaml" | sha256sum -c
+      - name: Operator CRDs are the ones of v0.24.0
+        run: echo "c65354c541ecceba61955282d286abd8d69f5837c57e94a8905f469f99058a4f  internal/controller/testdata/operator-v0.24.0-crds.yaml" | sha256sum -c
       - name: Tests
         run: make test ENVTEST_K8S_VERSION=${{ matrix.k8s }}

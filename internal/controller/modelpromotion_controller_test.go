@@ -127,9 +127,14 @@ func TestFleetFollowsThePromotion(t *testing.T) {
 	if refs := u.GetOwnerReferences(); len(refs) != 1 || refs[0].Kind != "ModelPromotion" || refs[0].Controller == nil || !*refs[0].Controller {
 		t.Fatalf("owner references = %+v", refs)
 	}
-	eventually(t, "Ready=True", func() bool {
+	eventually(t, "Ready=False RollingOut before the operator reports", func() bool {
 		c := condition(ns, promotionv1alpha1.ConditionReady)
-		return c != nil && c.Status == metav1.ConditionTrue
+		return c != nil && c.Status == metav1.ConditionFalse && c.Reason == "RollingOut"
+	})
+	operatorReports(t, ns, "FleetService", "Ready", "1/1 replicas ready", nil)
+	eventually(t, "Ready=True Serving", func() bool {
+		c := condition(ns, promotionv1alpha1.ConditionReady)
+		return c != nil && c.Status == metav1.ConditionTrue && c.Reason == "Serving"
 	})
 
 	registry.set(promoted("2", rev2), nil)
@@ -351,4 +356,109 @@ func TestAStagedRevisionNeedsASignature(t *testing.T) {
 		}
 	}
 	registry.set(promoted("1", rev1), nil)
+}
+
+// operatorReports writes the target's status as the operator would.
+// observedGeneration nil leaves the field out, as FleetService and operators
+// before 0.24.0 do.
+func operatorReports(t *testing.T, ns, kind, phase, message string, observedGeneration *int64) {
+	t.Helper()
+	eventually(t, kind+" status "+phase, func() bool {
+		u, err := getTarget(ns, kind)
+		if err != nil {
+			return false
+		}
+		st := map[string]any{"phase": phase, "message": message}
+		if observedGeneration != nil {
+			st["observedGeneration"] = *observedGeneration
+		}
+		u.Object["status"] = st
+		return k8s.Status().Update(context.Background(), u) == nil
+	})
+}
+
+func generationOf(t *testing.T, ns, kind string) int64 {
+	t.Helper()
+	u, err := getTarget(ns, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.GetGeneration()
+}
+
+func readyIs(ns string, s metav1.ConditionStatus, reason string) func() bool {
+	return func() bool {
+		c := condition(ns, promotionv1alpha1.ConditionReady)
+		return c != nil && c.Status == s && c.Reason == reason
+	}
+}
+
+// Finding F1 of the e2e on kind: a promoted revision that cannot start (its
+// weights fail the signature check) left Ready=True while the previous one
+// served. Ready now means the promoted spec serves, as the operator reports
+// it for the generation just applied (operator ADR-0034).
+func TestReadyMeansThePromotedRevisionServes(t *testing.T) {
+	ns := namespace(t)
+	registry.set(s3Promoted("1", rev1, stagedPrefix+rev1), nil)
+	defer registry.set(promoted("1", rev1), nil)
+	if err := k8s.Create(context.Background(), newPromotion(ns, "VllmService", signedSpec())); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "VllmService on rev1", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return err == nil && m == stagedPrefix+rev1
+	})
+	g1 := generationOf(t, ns, "VllmService")
+	operatorReports(t, ns, "VllmService", "Ready", "1/1 replicas ready and warm", &g1)
+	eventually(t, "Ready=True Serving on rev1", readyIs(ns, metav1.ConditionTrue, "Serving"))
+
+	// The registry promotes rev2: until the operator reports the new
+	// generation, its Ready describes rev1 and must not be read as rev2's.
+	registry.set(s3Promoted("2", rev2, stagedPrefix+rev2), nil)
+	eventually(t, "VllmService on rev2", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return err == nil && m == stagedPrefix+rev2
+	})
+	eventually(t, "Ready=False RollingOut on a stale Ready", readyIs(ns, metav1.ConditionFalse, "RollingOut"))
+
+	g2 := generationOf(t, ns, "VllmService")
+	if g2 <= g1 {
+		t.Fatalf("generation %d after re-pin, was %d", g2, g1)
+	}
+	operatorReports(t, ns, "VllmService", "Updating",
+		"1/1 replicas ready; 0/1 on the current spec, rolling out; rollout stuck (ProgressDeadlineExceeded)", &g2)
+	eventually(t, "Ready=False RolloutStuck", readyIs(ns, metav1.ConditionFalse, "RolloutStuck"))
+	if c := condition(ns, promotionv1alpha1.ConditionReady); !strings.Contains(c.Message, rev2) {
+		t.Fatalf("message %q does not name the promoted revision", c.Message)
+	}
+
+	operatorReports(t, ns, "VllmService", "Ready", "1/1 replicas ready and warm", &g2)
+	eventually(t, "Ready=True Serving on rev2", readyIs(ns, metav1.ConditionTrue, "Serving"))
+}
+
+func TestServingCondition(t *testing.T) {
+	gen := func(n int64) *int64 { return &n }
+	cases := []struct {
+		name   string
+		st     targetStatus
+		ready  bool
+		reason string
+	}{
+		{"not readable", targetStatus{}, false, "RollingOut"},
+		{"no status yet", targetStatus{found: true, generation: 1}, false, "RollingOut"},
+		{"ready for this generation", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Ready"}, true, "Serving"},
+		{"ready for the previous generation", targetStatus{found: true, generation: 3, observedGeneration: gen(2), phase: "Ready"}, false, "RollingOut"},
+		{"updating", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Updating", message: "0/1 on the current spec"}, false, "RollingOut"},
+		{"stuck", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Updating", message: "rollout stuck (ProgressDeadlineExceeded)"}, false, "RolloutStuck"},
+		{"warming", targetStatus{found: true, generation: 1, observedGeneration: gen(1), phase: "Warming"}, false, "RollingOut"},
+		{"older operator: phase alone", targetStatus{found: true, generation: 5, phase: "Ready"}, true, "Serving"},
+	}
+	for _, c := range cases {
+		ready, reason, _ := servingCondition(c.st)
+		if ready != c.ready || reason != c.reason {
+			t.Errorf("%s: got %v %s, want %v %s", c.name, ready, reason, c.ready, c.reason)
+		}
+	}
 }
