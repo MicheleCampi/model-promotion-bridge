@@ -113,14 +113,14 @@ make test       # unit tests + envtest: a real kube-apiserver and etcd
 - `internal/mlflow`: the HTTP client against answers recorded from a real MLflow
   3.15.1, plus the outages (refused connection, 5xx, bare 404, unknown code).
 - `internal/controller`: envtest with this CRD **and the CRDs of
-  vllm-coldstart-operator v0.24.0** (checked by SHA-256 in CI), on Kubernetes
+  vllm-coldstart-operator v0.25.0** (checked by SHA-256 in CI), on Kubernetes
   1.34 and 1.37. A target with a field the operator does not know is refused by
   the operator's own schema, and the reason reaches the ModelPromotion's status.
   Each test was checked to fail with the behaviour it guards removed.
 - **End to end on kind** ([evidence](docs/evidence/e2e-kind-2026-12-07.md),
   workflow [`e2e`](.github/workflows/e2e.yml), on every pull request that
   touches the code, on tags and monthly): a real MLflow 3.15.1, the signed
-  operator chart 0.24.0, this controller, vLLM v0.34.0 on CPU serving signed
+  operator chart 0.25.0, this controller, vLLM v0.34.0 on CPU serving signed
   weights. Seven hypotheses written before the first run, all hold: a
   promotion rolls out, a tampered revision is stopped by its signature check
   while the previous one keeps serving, the alias moved back rolls back, a
@@ -142,17 +142,19 @@ distroless, non-root, static image for amd64 and arm64, signs it with cosign
 keyless and attests its build provenance (SLSA Build L2). Verify:
 
 ```
-cosign verify ghcr.io/michelecampi/model-promotion-bridge:v0.3.0 \
+cosign verify ghcr.io/michelecampi/model-promotion-bridge:v0.4.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/MicheleCampi/model-promotion-bridge/.github/workflows/release.yml@refs/tags/v0.3.0
-gh attestation verify oci://ghcr.io/michelecampi/model-promotion-bridge:v0.3.0 --repo MicheleCampi/model-promotion-bridge
+  --certificate-identity https://github.com/MicheleCampi/model-promotion-bridge/.github/workflows/release.yml@refs/tags/v0.4.0
+gh attestation verify oci://ghcr.io/michelecampi/model-promotion-bridge:v0.4.0 --repo MicheleCampi/model-promotion-bridge
 ```
 
 ## Install
 
-Needs the CRDs of vllm-coldstart-operator v0.24.0 or later in the cluster. With
-an older operator `Ready` follows the target's phase alone, which reads Ready
-while a new revision cannot start (F1).
+Needs the CRDs of vllm-coldstart-operator v0.24.0 or later in the cluster;
+from 0.25.0 `Ready` follows the target's standard `Ready` condition
+(ADR-0035), and a rollout past its progress deadline reads `RolloutStuck`.
+With an operator before 0.24.0 `Ready` follows the target's phase alone,
+which reads Ready while a new revision cannot start (F1).
 
 ```
 kubectl apply -k config/default
