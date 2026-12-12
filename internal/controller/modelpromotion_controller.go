@@ -169,14 +169,39 @@ type targetStatus struct {
 	generation         int64
 	observedGeneration *int64 // nil on operators before 0.24.0, and on FleetService
 	phase, message     string
+	// ready is the target's standard Ready condition (operator 0.25.0,
+	// ADR-0035); nil on older operators and on FleetService.
+	ready *targetCondition
+}
+
+// targetCondition is the part of a metav1.Condition the bridge reads.
+type targetCondition struct {
+	status, reason, message string
+	observedGeneration      *int64
 }
 
 // servingCondition says whether the promoted spec serves, as the operator
-// reports it (ADR-0034 in vllm-coldstart-operator): phase Ready for the
-// generation just applied. Where the target has no observedGeneration (an
-// operator before 0.24.0, or a FleetService) the phase alone decides, which
-// can read Ready while a new spec cannot start.
+// reports it. From operator 0.25.0 the target carries the standard Ready
+// condition (ADR-0035): True means the current spec serves, reason
+// RolloutStuck means its rollout exceeded the progress deadline. It counts
+// only for the generation just applied. On older operators the phase
+// decides (ADR-0034), and where the target has no observedGeneration (an
+// operator before 0.24.0, or a FleetService) the phase alone, which can
+// read Ready while a new spec cannot start.
 func servingCondition(st targetStatus) (bool, string, string) {
+	if st.found && st.ready != nil {
+		c := st.ready
+		switch {
+		case c.observedGeneration == nil || *c.observedGeneration < st.generation:
+			return false, "RollingOut", fmt.Sprintf("the operator has not yet reported generation %d", st.generation)
+		case c.status == "True":
+			return true, "Serving", ""
+		case c.reason == "RolloutStuck":
+			return false, "RolloutStuck", fmt.Sprintf("target Ready=False %s: %s", c.reason, c.message)
+		default:
+			return false, "RollingOut", fmt.Sprintf("target Ready=%s %s: %s", c.status, c.reason, c.message)
+		}
+	}
 	switch {
 	case !st.found:
 		return false, "RollingOut", "the target cannot be read yet"
@@ -191,6 +216,26 @@ func servingCondition(st targetStatus) (bool, string, string) {
 	default:
 		return false, "RollingOut", fmt.Sprintf("target %s: %s", st.phase, st.message)
 	}
+}
+
+// readyCondition returns the target's Ready condition, if it has one.
+func readyCondition(obj map[string]any) *targetCondition {
+	conds, _, _ := unstructured.NestedSlice(obj, "status", "conditions")
+	for _, item := range conds {
+		m, ok := item.(map[string]any)
+		if !ok || m["type"] != "Ready" {
+			continue
+		}
+		c := &targetCondition{}
+		c.status, _, _ = unstructured.NestedString(m, "status")
+		c.reason, _, _ = unstructured.NestedString(m, "reason")
+		c.message, _, _ = unstructured.NestedString(m, "message")
+		if og, ok, _ := unstructured.NestedInt64(m, "observedGeneration"); ok {
+			c.observedGeneration = &og
+		}
+		return c
+	}
+	return nil
 }
 
 func (r *ModelPromotionReconciler) registry(url string, creds mlflow.Credentials) Registry {
@@ -229,6 +274,7 @@ func (r *ModelPromotionReconciler) targetState(ctx context.Context, target *unst
 	if og, ok, _ := unstructured.NestedInt64(got.Object, "status", "observedGeneration"); ok {
 		st.observedGeneration = &og
 	}
+	st.ready = readyCondition(got.Object)
 	return st
 }
 

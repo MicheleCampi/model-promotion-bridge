@@ -14,8 +14,10 @@
 #   H3 tampered   alias -> v3 (A's files with one changed after signing, A's
 #                 signature): the new pod stops before vLLM starts (a failed
 #                 init container), B keeps serving, 0 failed requests;
-#                 the ModelPromotion reads Ready=False (RollingOut or
-#                 RolloutStuck) and the VllmService Updating (F1, D-0212)
+#                 the ModelPromotion reads Ready=False RolloutStuck once the
+#                 progress deadline (120 s) passes, the VllmService Updating
+#                 with Ready=False RolloutStuck and Stalled=True (F1, D-0212;
+#                 operator 0.25.0, ADR-0035)
 #   H4 rollback   alias -> v1: the rollout ends on A, 0 failed requests
 #   H5 outage     MLflow scaled to 0: RegistryAvailable=False, the
 #                 VllmService untouched (same generation), 0 failed requests;
@@ -170,6 +172,9 @@ spec:
       memory: 6Gi
       healthPath: /health
       warmupStrategy: Eager
+      # A stuck rollout reads Stalled after 2 minutes, not the default 10
+      # (operator ADR-0035); a good pod here is Ready in well under that.
+      progressDeadlineSeconds: 120
       extraArgs: ["--load-format", "runai_streamer", "--served-model-name", "$MODEL", "--max-model-len", "2048", "--dtype", "bfloat16"]
       modelSignature: {identity: "$SIGNER", sizeLimit: 3Gi}
       env:
@@ -207,6 +212,8 @@ init_failed() {
     | select((.state.terminated.exitCode // 0) != 0 or (.lastState.terminated.exitCode // 0) != 0 or .state.waiting.reason == "CrashLoopBackOff")] | length > 0'
 }
 cond() { k -n "$NS" get mp qwen -o jsonpath="{.status.conditions[?(@.type==\"$1\")].$2}"; }
+svc_cond_is() { [ "$(k -n "$NS" get vllmservice qwen -o jsonpath="{.status.conditions[?(@.type==\"$1\")].status}/{.status.conditions[?(@.type==\"$1\")].reason}")" = "$2/$3" ]; }
+stuck() { cond_is Ready False RolloutStuck && svc_cond_is Ready False RolloutStuck && svc_cond_is Stalled True ProgressDeadlineExceeded; }
 phase_is() { [ "$(k -n "$NS" get vllmservice qwen -o jsonpath='{.status.phase}')" = "$1" ]; }
 serving() { cond_is Ready True Serving; }
 not_serving() { cond_is Ready False RollingOut || cond_is Ready False RolloutStuck; }
@@ -243,8 +250,10 @@ scenarios() {
   t0=$(now); reg alias "$REGISTERED" production "${V[3]}"
   H[3]=refuted
   if wait_for "H3 VllmService on the tampered copy" 120 model_is "$URI_T" && wait_for "H3 init container of the tampered pod fails" 600 init_failed "$URI_T"; then
-    sleep 60 # a minute with the failing pod in place, measured by the probe
-    [ "$(count "$URI_T" ready)" = 0 ] && [ "$(count "$URI_B" ready)" -ge 1 ] && not_serving && phase_is Updating && H[3]=holds
+    # Past the progress deadline (120 s) with the failing pod in place,
+    # measured by the probe: the stuck rollout must be named, not guessed.
+    wait_for "H3 Ready=False RolloutStuck and Stalled=True" 300 stuck \
+      && [ "$(count "$URI_T" ready)" = 0 ] && [ "$(count "$URI_B" ready)" -ge 1 ] && phase_is Updating && H[3]=holds
   fi
   snapshot "H3 (tampered revision promoted)"
   pods | jq -r --arg u "$URI_T" '.items[] | select((.spec | tostring) | contains($u)) | .metadata.name' | while read -r p; do
