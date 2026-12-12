@@ -131,7 +131,11 @@ make test       # unit tests + envtest: a real kube-apiserver and etcd
   in v0.3.0 with operator 0.24.0 (`Ready=False RollingOut`, VllmService
   `Updating`), and the e2e now requires it
   ([evidence](docs/evidence/e2e-kind-f1-2026-12-07.md): 7 of 7 hold, 313
-  requests, 0 failed).
+  requests, 0 failed). From v0.4.0 `Ready` follows the operator's standard
+  `Ready` condition (operator 0.25.0) and the e2e requires the tampered
+  revision to read `RolloutStuck`, with the VllmService `Stalled=True`
+  ([evidence](docs/evidence/e2e-kind-rollout-stuck-2026-12-12.md): 7 of 7
+  hold, 416 requests, 0 failed).
 - CI also runs golangci-lint, govulncheck, a check that the CRD and RBAC match
   the Go markers, gitleaks on the full history and actionlint.
 
