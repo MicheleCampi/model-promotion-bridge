@@ -42,8 +42,8 @@ env:
   # Same pin as eks models-stage.yml and dr-rebuild.yml.
   OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
   # inference-platform-ci: the shared, SHA-256 verified tool pins (helm).
-  PLATFORM_CI_TAG: v0.6.0
-  PLATFORM_CI_COMMIT: ca4df9269dcdf2e7b05902769da6520f47937149
+  PLATFORM_CI_TAG: v0.7.0
+  PLATFORM_CI_COMMIT: a0e7f349e115f068e763fee5b8e8e9a69700a932
 
 jobs:
   e2e:
