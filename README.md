@@ -1,6 +1,6 @@
 # model-promotion-bridge
 
-[![ci](https://github.com/MicheleCampi/model-promotion-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/MicheleCampi/model-promotion-bridge/actions/workflows/ci.yml)
+[![ci](https://github.com/MicheleCampi/model-promotion-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/MicheleCampi/model-promotion-bridge/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/MicheleCampi/model-promotion-bridge/badge)](https://scorecard.dev/viewer/?uri=github.com/MicheleCampi/model-promotion-bridge)
 
 A Kubernetes controller, in Go on controller-runtime, that keeps a served model
 on the revision a model registry promoted. MLflow decides *which* version is in
