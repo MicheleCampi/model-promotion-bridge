@@ -1,7 +1,7 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Base images are pinned by tag and digest (Renovate updates both); the
 # builder comes from mirror.gcr.io so a Docker Hub outage cannot stop a build.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

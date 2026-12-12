@@ -438,6 +438,56 @@ func TestReadyMeansThePromotedRevisionServes(t *testing.T) {
 	eventually(t, "Ready=True Serving on rev2", readyIs(ns, metav1.ConditionTrue, "Serving"))
 }
 
+// Operator 0.25.0 (ADR-0035) writes the standard Ready condition; the bridge
+// reads it before the phase. Through the real API server, so the condition
+// must pass the operator's v0.25.0 schema.
+func TestTheTargetsReadyConditionDecides(t *testing.T) {
+	ns := namespace(t)
+	registry.set(s3Promoted("1", rev1, stagedPrefix+rev1), nil)
+	defer registry.set(promoted("1", rev1), nil)
+	if err := k8s.Create(context.Background(), newPromotion(ns, "VllmService", signedSpec())); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "VllmService on rev1", func() bool {
+		u, err := getTarget(ns, "VllmService")
+		m, _, _ := unstructured.NestedString(u.Object, "spec", "model")
+		return err == nil && m == stagedPrefix+rev1
+	})
+	g := generationOf(t, ns, "VllmService")
+	// The phase says Updating, the condition says stuck: RolloutStuck.
+	operatorReportsReady(t, ns, "Updating", "False", "RolloutStuck", "1/1 replicas ready; rollout of the current spec not complete: 1 replica of the previous spec still running; rollout stuck (ProgressDeadlineExceeded)", g)
+	eventually(t, "Ready=False RolloutStuck from the condition", readyIs(ns, metav1.ConditionFalse, "RolloutStuck"))
+	operatorReportsReady(t, ns, "Ready", "True", "Serving", "1/1 replicas ready and warm", g)
+	eventually(t, "Ready=True Serving from the condition", readyIs(ns, metav1.ConditionTrue, "Serving"))
+}
+
+func operatorReportsReady(t *testing.T, ns, phase, status, reason, message string, gen int64) {
+	t.Helper()
+	eventually(t, "VllmService Ready="+status+" "+reason, func() bool {
+		u, err := getTarget(ns, "VllmService")
+		if err != nil {
+			return false
+		}
+		cond := func(typ, st, r, m string) map[string]any {
+			return map[string]any{"type": typ, "status": st, "reason": r, "message": m,
+				"lastTransitionTime": "2026-12-12T00:00:00Z", "observedGeneration": gen}
+		}
+		stalled := "False"
+		if reason == "RolloutStuck" {
+			stalled = "True"
+		}
+		u.Object["status"] = map[string]any{
+			"phase": phase, "message": message, "observedGeneration": gen,
+			"conditions": []any{
+				cond("Ready", status, reason, message),
+				cond("Reconciling", "False", reason, ""),
+				cond("Stalled", stalled, "ProgressDeadlineExceeded", ""),
+			},
+		}
+		return k8s.Status().Update(context.Background(), u) == nil
+	})
+}
+
 func TestServingCondition(t *testing.T) {
 	gen := func(n int64) *int64 { return &n }
 	cases := []struct {
@@ -454,6 +504,11 @@ func TestServingCondition(t *testing.T) {
 		{"stuck", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Updating", message: "rollout stuck (ProgressDeadlineExceeded)"}, false, "RolloutStuck"},
 		{"warming", targetStatus{found: true, generation: 1, observedGeneration: gen(1), phase: "Warming"}, false, "RollingOut"},
 		{"older operator: phase alone", targetStatus{found: true, generation: 5, phase: "Ready"}, true, "Serving"},
+		// Operator 0.25.0 (ADR-0035): the Ready condition decides, the phase is not read.
+		{"condition Ready=True", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Warming", ready: &targetCondition{status: "True", reason: "Serving", observedGeneration: gen(2)}}, true, "Serving"},
+		{"condition Ready=True for the previous generation", targetStatus{found: true, generation: 3, observedGeneration: gen(3), phase: "Ready", ready: &targetCondition{status: "True", reason: "Serving", observedGeneration: gen(2)}}, false, "RollingOut"},
+		{"condition rolling out", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Ready", ready: &targetCondition{status: "False", reason: "RollingOut", observedGeneration: gen(2)}}, false, "RollingOut"},
+		{"condition stuck", targetStatus{found: true, generation: 2, observedGeneration: gen(2), phase: "Updating", ready: &targetCondition{status: "False", reason: "RolloutStuck", message: "1 replica of the previous spec still running", observedGeneration: gen(2)}}, false, "RolloutStuck"},
 	}
 	for _, c := range cases {
 		ready, reason, _ := servingCondition(c.st)
